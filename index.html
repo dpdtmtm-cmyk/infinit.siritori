@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>1人無限しりとり</title>
+
+<!-- PWA 設定 -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#ff3333">
+
+<!-- iPhone用（ホーム画面追加） -->
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+
+<style>
+body {
+    font-family: sans-serif;
+    padding: 20px;
+    max-width: 650px;
+    margin: auto;
+}
+
+/* タイマー */
+#timerDisplay {
+    display: none;
+    font-size: 28px;
+    font-weight: bold;
+    color: #ff0000;
+    margin-bottom: 10px;
+}
+
+/* ハンバーガー */
+#hamburger {
+    position: fixed;
+    left: 15px;
+    top: 15px;
+    width: 35px;
+    height: 30px;
+    cursor: pointer;
+    z-index: 999;
+}
+.hline {
+    height: 5px;
+    background: #333;
+    margin: 6px 0;
+    border-radius: 2px;
+}
+
+/* サイドメニュー */
+#menuPanel {
+    position: fixed;
+    top: 0;
+    left: -250px;
+    width: 230px;
+    height: 100%;
+    background: #eee;
+    padding: 20px;
+    transition: left 0.25s ease;
+    z-index: 998;
+}
+#menuPanel button {
+    width: 100%;
+    margin-bottom: 10px;
+}
+
+/* 共通UI */
+input {
+    font-size: 20px;
+    padding: 8px;
+    width: 70%;
+}
+button {
+    font-size: 18px;
+    padding: 8px 15px;
+    margin: 5px;
+}
+#latest {
+    font-size: 26px;
+    margin: 10px 0;
+    font-weight: bold;
+}
+#nextChar {
+    color: #3366ff;
+    font-size: 22px;
+}
+#message {
+    color: red;
+    font-size: 16px;
+    font-weight: bold;
+}
+#counter {
+    font-size: 28px;
+    font-weight: bold;
+    margin-bottom: 10px;
+    color: #cc0000;
+}
+
+/* 単語一覧 */
+#wordListBox {
+    background: #ffdddd;
+    padding: 10px;
+    border-radius: 8px;
+    height: 200px;
+    overflow-y: scroll;
+}
+ul { padding-left: 20px; margin: 0; }
+
+/* リザルト画面 */
+#resultScreen {
+    display: none;
+    text-align: center;
+    padding-top: 40px;
+}
+#resultScreen h1 { font-size: 38px; }
+#highlightList {
+    font-size: 24px;
+    list-style: none;
+    padding: 0;
+}
+</style>
+
+</head>
+<body>
+
+<!-- ハンバーガー -->
+<div id="hamburger" onclick="toggleMenu()">
+    <div class="hline"></div>
+    <div class="hline"></div>
+    <div class="hline"></div>
+</div>
+
+<!-- サイドメニュー -->
+<div id="menuPanel">
+    <h2>モード切替</h2>
+    <button onclick="changeMode('normal')">ノーマルモード</button>
+    <button onclick="changeMode('timer15')">15秒制限モード</button>
+    <button onclick="changeMode('twochars')">語尾2文字モード</button>
+</div>
+
+<!-- メイン画面 -->
+<div id="mainScreen">
+
+    <div id="timerDisplay">15.0</div>
+
+    <div id="counter">使用単語数：<span id="count">0</span></div>
+
+    <button onclick="surrender()">降参（サレンダー）</button>
+
+    <h1>1人無限しりとり <span id="modeLabel"></span></h1>
+
+    <p>最新の単語： <span id="latest">（なし）</span></p>
+    <p>次の頭文字： <span id="nextChar">（自由）</span></p>
+
+    <input type="text" id="wordInput" placeholder="単語を入力">
+    <button onclick="addWord()">追加</button>
+
+    <p id="message"></p>
+
+    <h2>
+        使用した単語一覧
+        <button onclick="setSort('recent')">使用順</button>
+        <button onclick="setSort('kana')">50音順</button>
+    </h2>
+
+    <div id="wordListBox">
+        <ul id="wordList"></ul>
+    </div>
+
+</div>
+
+<!-- リザルト画面 -->
+<div id="resultScreen">
+    <h1>リザルト</h1>
+    <p><b id="resultMode"></b></p>
+
+    <p>使った単語数：<span id="resultCount"></span></p>
+
+    <h2>今回のハイライト単語（5つ）</h2>
+    <ul id="highlightList"></ul>
+
+    <h2>最も使った文字（1位のみ）</h2>
+    <p id="topChar"></p>
+
+    <h2>直近5回のプレイ記録</h2>
+    <canvas id="graphCanvas" width="300" height="180"></canvas>
+
+    <p id="extraResult"></p>
+
+    <button onclick="restart()">もう一度</button>
+</div>
+
+<!-- ▼ この続きに Part 2/3 の JS を貼る -->
+<script>
+/* ======================================================
+   初期データ
+====================================================== */
+const FIRST_CHARS = [
+"あ","い","う","え","お",
+"か","き","く","け","こ",
+"さ","し","す","せ","そ",
+"た","ち","つ","て","と",
+"な","に","ぬ","ね","の",
+"は","ひ","ふ","へ","ほ",
+"ま","み","む","め","も",
+"や","ゆ","よ",
+"ら","り","る","れ","ろ",
+"わ"
+];
+
+let currentMode = localStorage.getItem("currentMode") || "normal";
+
+let words = [];
+let latestWord = "";
+let nextChar = "";
+let sortMode = "recent";
+
+let timer = null;
+let timeLeft = 15.0;
+
+/* モードごとの履歴 */
+let history = {
+    normal: JSON.parse(localStorage.getItem("history_normal")) || [],
+    timer15: JSON.parse(localStorage.getItem("history_timer15")) || [],
+    twochars: JSON.parse(localStorage.getItem("history_twochars")) || []
+};
+
+/* ======================================================
+   共通処理
+====================================================== */
+const toHiragana = str =>
+  str.normalize("NFKC").replace(/[\u30A1-\u30FA]/g,ch =>
+      String.fromCharCode(ch.charCodeAt(0)-0x60)
+  );
+
+const sortJapanese = (a,b)=>a.localeCompare(b,"ja");
+
+/* ======================================================
+   初手ランダム頭文字
+====================================================== */
+function setRandomFirstChar(){
+    nextChar = FIRST_CHARS[Math.floor(Math.random()*FIRST_CHARS.length)];
+}
+
+/* ======================================================
+   UI更新
+====================================================== */
+function updateUI(){
+    document.getElementById("count").textContent = words.length;
+    document.getElementById("latest").textContent = latestWord || "（なし）";
+    document.getElementById("nextChar").textContent = nextChar || "（自由）";
+    document.getElementById("modeLabel").textContent = `（${modeName(currentMode)}）`;
+
+    // 15秒モードはタイマー表示
+    document.getElementById("timerDisplay").style.display =
+        currentMode==="timer15" ? "block" : "none";
+
+    const ul=document.getElementById("wordList");
+    ul.innerHTML="";
+
+    let list=[...words];
+    if(sortMode==="kana") list.sort(sortJapanese);
+    else list.reverse();
+
+    list.forEach(w=>{
+        const li=document.createElement("li");
+        li.textContent=w;
+        ul.appendChild(li);
+    });
+}
+
+/* ======================================================
+   モード名
+====================================================== */
+function modeName(m){
+    if(m==="normal") return "ノーマル";
+    if(m==="timer15") return "15秒モード";
+    return "語尾2文字";
+}
+
+/* ======================================================
+   三本線メニュー
+====================================================== */
+function toggleMenu(){
+    const p=document.getElementById("menuPanel");
+    p.style.left = p.style.left==="0px" ? "-250px" : "0px";
+}
+
+/* ======================================================
+   モード変更
+====================================================== */
+function changeMode(newMode){
+    if(newMode===currentMode){
+        toggleMenu();
+        return;
+    }
+
+    if(!confirm("進行中のゲームを破棄して切り替えます。よろしいですか？"))
+        return;
+
+    currentMode=newMode;
+    localStorage.setItem("currentMode",newMode);
+
+    words=[];
+    latestWord="";
+    nextChar="";
+
+    if(timer) clearInterval(timer);
+
+    timeLeft=15.0;
+    setRandomFirstChar();
+    updateUI();
+    toggleMenu();
+}
+
+/* ======================================================
+   単語バリデーション
+====================================================== */
+function isValidWord(str){
+    // ひらがな・カタカナ・長音符（ー）を許可
+    return /^[\u3041-\u3096\u30A1-\u30FAー]+$/.test(str);
+}
+
+/* ======================================================
+   語尾2文字モードのチェック
+   ※後ろ2文字の先頭が「ん」ならNG
+====================================================== */
+function checkTwoChar(word){
+    if(word.length<2) return false;
+    const a=word[word.length-2]; // 先頭
+    return a!=="ん";
+}
+
+/* ======================================================
+   語尾2文字モード：伸ばし棒対応
+   （あらーむ → らむ になる）
+====================================================== */
+function updateTwoCharsNext(word){
+    const c = [...word];
+
+    // 後ろ3文字 → 後ろ2文字 の順で参照
+    for (let i = 2; i >= 1; i--) {
+        // i=2 → 3文字, i=1 → 2文字
+        let part = c.slice(c.length - (i+1)).join("");
+        let head = part[0];
+
+        // 「ー」と「ん」で始まるのはNG
+        if (head !== "ー" && head !== "ん") {
+            nextChar = part;
+            return;
+        }
+    }
+
+    // 全パターンNGなら通常の2文字にする
+    nextChar = c[c.length - 2] + c[c.length - 1];
+}
+
+/* ======================================================
+   単語追加（本体）
+====================================================== */
+function addWord(){
+    const input=document.getElementById("wordInput");
+    const msg=document.getElementById("message");
+
+    let word=input.value.trim();
+
+    if(!word){
+        msg.textContent="単語を入力してください。";
+        input.select();
+        return;
+    }
+    if(!isValidWord(word)){
+        msg.textContent="ひらがな・カタカナ・長音（ー）のみ使用できます。";
+        input.select();
+        return;
+    }
+
+    const hira=toHiragana(word);
+
+    if(words.includes(hira)){
+        msg.textContent="この単語はすでに使われています。";
+        input.select();
+        return;
+    }
+
+    if(currentMode==="twochars"){
+        // 語尾2文字用チェック
+        if(!checkTwoChar(hira)){
+            msg.textContent="語尾2文字の先頭が「ん」は使用不可です。";
+            input.select();
+            return;
+        }
+    } else {
+        // 通常モードの頭文字チェック
+        if(nextChar && !hira.startsWith(nextChar)){
+            msg.textContent=`頭文字が「${nextChar}」ではありません。`;
+            input.select();
+            return;
+        }
+        if(currentMode==="normal" && hira.endsWith("ん")){
+            msg.textContent="「ん」で終わっています！（ゲームオーバー）";
+            input.select();
+            return;
+        }
+    }
+
+    // 成功処理
+    words.push(hira);
+    latestWord=hira;
+
+    if(currentMode==="twochars"){
+        updateTwoCharsNext(hira);
+    } else {
+        const c=[...hira];
+        nextChar=c[c.length-1];
+    }
+
+    msg.textContent="";
+    input.value="";
+
+    // 15秒モード：タイマーリセット
+    if(currentMode==="timer15") resetTimer();
+
+    updateUI();
+}
+
+/* ======================================================
+   Enterキー送信
+====================================================== */
+document.getElementById("wordInput").addEventListener("keydown",e=>{
+    if(e.key==="Enter") addWord();
+});
+/* ======================================================
+   使用順 / 50音順切替
+====================================================== */
+function setSort(m){
+    sortMode=m;
+    updateUI();
+}
+
+/* ======================================================
+   降参 → リザルト
+====================================================== */
+function surrender(){
+    if(currentMode==="timer15"){
+        // 15秒モードは確認なし
+        finishGame();
+        return;
+    }
+
+    if(!confirm("本当に降参しますか？")) return;
+    finishGame();
+}
+
+/* ======================================================
+   リザルト処理
+====================================================== */
+function finishGame(){
+    // メイン画面非表示
+    document.getElementById("mainScreen").style.display="none";
+    document.getElementById("resultScreen").style.display="block";
+
+    if(timer) clearInterval(timer);
+
+    document.getElementById("resultMode").textContent = `【${modeName(currentMode)}】`;
+    document.getElementById("resultCount").textContent = words.length;
+
+    /* ---- ハイライト単語5つ ---- */
+    const list=[...words];
+    const highlights=[];
+    for(let i=0;i<5 && list.length>0;i++){
+        const pick=list.splice(Math.floor(Math.random()*list.length),1)[0];
+        highlights.push(pick);
+    }
+    const hl=document.getElementById("highlightList");
+    hl.innerHTML="";
+    highlights.forEach(w=>{
+        const li=document.createElement("li");
+        li.textContent=w;
+        hl.appendChild(li);
+    });
+
+    /* ---- 文字ランキング（1位のみ） ---- */
+    const freq={};
+    for(const w of words){
+        for(const c of [...w]){
+            freq[c]=(freq[c]||0)+1;
+        }
+    }
+    let arr=Object.entries(freq).sort((a,b)=>b[1]-a[1]);
+
+    let top="";
+    if(arr.length>0 && (!arr[1] || arr[0][1]!==arr[1][1])){
+        top=`${arr[0][0]}（${arr[0][1]}回）`;
+    } else top="同率のため表示なし";
+
+    document.getElementById("topChar").textContent=top;
+
+    /* ---- 履歴保存（モードごと） ---- */
+    let h=history[currentMode];
+    h.push(words.length);
+    while(h.length>5) h.shift();
+
+    localStorage.setItem(`history_${currentMode}`, JSON.stringify(h));
+
+    drawGraph(h);
+
+    // Extra
+    document.getElementById("extraResult").textContent="";
+}
+
+/* ======================================================
+   グラフ描画（Canvas）
+====================================================== */
+function drawGraph(arr){
+    const cvs=document.getElementById("graphCanvas");
+    const ctx=cvs.getContext("2d");
+    ctx.clearRect(0,0,cvs.width,cvs.height);
+
+    if(arr.length<=1){
+        ctx.fillText("データが不足しています",10,50);
+        return;
+    }
+
+    const max=Math.max(...arr);
+    const min=Math.min(...arr);
+
+    const w=cvs.width;
+    const h=cvs.height;
+    const step=w/(arr.length-1);
+
+    ctx.beginPath();
+    ctx.lineWidth=2;
+
+    arr.forEach((v,i)=>{
+        const x=i*step;
+        const y=h - (v-min)/(max-min+0.0001)*h;
+        if(i===0) ctx.moveTo(x,y);
+        else ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+}
+
+/* ======================================================
+   再スタート
+====================================================== */
+function restart(){
+    words=[];
+    latestWord="";
+    setRandomFirstChar();
+
+    document.getElementById("resultScreen").style.display="none";
+    document.getElementById("mainScreen").style.display="block";
+
+    if(currentMode==="timer15"){
+        timeLeft=15.0;
+        startTimer();
+    }
+
+    updateUI();
+}
+
+/* ======================================================
+   15秒タイマー
+====================================================== */
+function startTimer(){
+    if(timer) clearInterval(timer);
+
+    timer=setInterval(()=>{
+        timeLeft -= 0.1;
+        if(timeLeft<=0){
+            timeLeft=0;
+            document.getElementById("timerDisplay").textContent="0.0";
+            clearInterval(timer);
+            finishGame();
+            return;
+        }
+        document.getElementById("timerDisplay").textContent=timeLeft.toFixed(1);
+    },100);
+}
+
+function resetTimer(){
+    timeLeft=15.0;
+}
+
+/* ======================================================
+   初期化処理
+====================================================== */
+window.onload=()=>{
+    setRandomFirstChar();
+    updateUI();
+
+    if(currentMode==="timer15"){
+        startTimer();
+    }
+};
+
+/* ======================================================
+   Service Worker 登録
+====================================================== */
+if("serviceWorker" in navigator){
+    navigator.serviceWorker.register("sw.js");
+}
+</script>
+</html>
+
